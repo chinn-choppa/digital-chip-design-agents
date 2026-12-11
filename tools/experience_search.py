@@ -397,10 +397,9 @@ def query_experiences(
 
     See module docstring for the JSON shape returned.
     """
-    if memory_root is None:
-        root = resolve_memory_root(None)
-    else:
-        root = Path(memory_root).expanduser()
+    if domain not in VALID_DOMAINS:
+        raise ValueError(f"Unknown memory domain: {domain!r}")
+    root = resolve_memory_root(str(memory_root) if memory_root is not None else None)
 
     jsonl = root / domain / "experiences.jsonl"
     records = load_records(jsonl)
@@ -447,10 +446,9 @@ def reindex(domain: str, *, memory_root: Path | None = None,
     no longer corresponds to a current record. No-op (no cache file created)
     when no embedding backend is available.
     """
-    if memory_root is None:
-        root = resolve_memory_root(None)
-    else:
-        root = Path(memory_root).expanduser()
+    if domain not in VALID_DOMAINS:
+        raise ValueError(f"Unknown memory domain: {domain!r}")
+    root = resolve_memory_root(str(memory_root) if memory_root is not None else None)
 
     jsonl = root / domain / "experiences.jsonl"
     records = load_records(jsonl)
@@ -546,12 +544,12 @@ def main(argv: list[str] | None = None) -> int:
                         help="Emit machine-readable JSON")
     args = parser.parse_args(argv)
 
-    # Bad explicit memory root → exit 2 (mirrors qor_trends.py).
-    if args.memory_root and not Path(args.memory_root).expanduser().is_dir():
-        print(f"error: memory root not found: {args.memory_root}", file=sys.stderr)
-        return 2
-
     try:
+        # Validate explicit paths through the shared resolver, including strict scope.
+        if args.memory_root is not None:
+            root = resolve_memory_root(args.memory_root)
+            if not root.is_dir():
+                raise FileNotFoundError(f"memory root not found: {root}")
         if args.reindex:
             summary = reindex(args.domain, memory_root=args.memory_root)
             print(json.dumps(summary, indent=2))

@@ -107,34 +107,17 @@ HIGHER_IS_BETTER = {
 }
 
 
-def find_memory_root(script_path: Path) -> Path:
-    """Walk up from script location to find the memory/ directory."""
-    candidate = script_path.resolve().parent
-    for _ in range(5):
-        mem = candidate / "memory"
-        if mem.is_dir():
-            return mem
-        candidate = candidate.parent
-    raise FileNotFoundError(
-        "Could not locate memory/ directory. Use --memory-root to specify it explicitly."
-    )
-
-
 def resolve_memory_root(explicit: str | None) -> Path:
-    """Resolve the memory root via the shared single-source-of-truth resolver
-    (plugins/infrastructure/skills/memory-keeper/memory_root.py), so this reader
-    agrees with the orchestrator writers: --memory-root > $CHIP_DESIGN_MEMORY_ROOT
-    > central XDG default > in-repo seed. Falls back to walking up from this
-    script if the resolver module cannot be located."""
+    """Resolve through the shared resolver; missing infrastructure is an error."""
     resolver = (Path(__file__).resolve().parents[1]
                 / "plugins/infrastructure/skills/memory-keeper/memory_root.py")
-    if resolver.is_file():
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("memory_root", resolver)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        return mod.resolve_memory_root(explicit)
-    return Path(explicit) if explicit else find_memory_root(Path(__file__))
+    if not resolver.is_file():
+        raise FileNotFoundError(f"Memory resolver not found: {resolver}")
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("memory_root", resolver)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.resolve_memory_root(explicit)
 
 
 def load_domain_records(memory_root: Path, domain: str) -> list[dict]:
@@ -480,7 +463,7 @@ def main() -> None:
 
     try:
         memory_root = resolve_memory_root(args.memory_root)
-    except FileNotFoundError as exc:
+    except (OSError, ValueError) as exc:
         print(f"[error] {exc}", file=sys.stderr)
         sys.exit(2)
 

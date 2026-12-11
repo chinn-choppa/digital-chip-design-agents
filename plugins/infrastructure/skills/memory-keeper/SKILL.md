@@ -53,6 +53,19 @@ python3 plugins/infrastructure/skills/memory-keeper/memory_root.py --init  # see
 Per-project scoping (opt-out of the central store): `export CHIP_DESIGN_MEMORY_ROOT="$PWD/memory"`
 (or pass `--memory-root ./memory` to the scripts).
 
+For isolated task runtimes, set `CHIP_DESIGN_MEMORY_STRICT=1` and set
+`CHIP_DESIGN_MEMORY_ROOT` to an existing, canonical absolute directory owned by
+that task, outside the source checkout. A supplied explicit path must identify
+the same directory; relative paths, missing roots, links, reparse points,
+hardlinked files and write-probe errors are rejected. Strict resolution does
+not seed or migrate memory, and `--init` is refused. The caller must pass the
+same environment to child tools and the resolved absolute path to every agent.
+Prepare any required seed knowledge in the task's isolated directory before
+invocation; do not copy private global state. This is a filesystem preflight,
+not protection against concurrent writers or arbitrary agent/tool file access:
+the host must enforce isolation independently. Non-strict configured roots
+also fail rather than falling back when creation fails.
+
 ---
 
 ## Purpose
