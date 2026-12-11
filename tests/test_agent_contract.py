@@ -1875,3 +1875,18 @@ def test_knowledge_seeds_carry_the_measured_commercial_corrections():
     assert "SVF" in formal and "anchor" in formal
     infra = _read(REPO_ROOT / "memory" / "infrastructure" / "knowledge.md")
     assert "flock" in infra
+
+
+@pytest.mark.parametrize("path", AGENT_FILES + SKILL_FILES, ids=_rel)
+def test_all_prompts_have_strict_runtime_path_handoff(path):
+    text = _read(path)
+    assert "<!-- BEGIN SHARED:runtime-path-handoff " in text, _rel(path)
+    for clause in ("CHIP_DESIGN_SOURCE_ROOT", "CHIP_DESIGN_MEMORY_ROOT",
+                   "CHIP_DESIGN_MEMORY_STRICT=1", "--context",
+                   "Each child independently repeats", "global/seed fallback"):
+        assert clause in text, f"{_rel(path)}: missing {clause}"
+
+
+def test_memory_keeper_uses_resolved_live_memory():
+    text = _read(REPO_ROOT / "plugins/infrastructure/skills/memory-keeper/SKILL.md")
+    assert not re.search(r"memory/(?:<domain>|[a-z-]+)/(?:experiences\\.jsonl|knowledge\\.md|run_state\\.md)", text)
