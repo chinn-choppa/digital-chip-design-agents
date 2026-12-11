@@ -30,6 +30,7 @@ def scope(tmp_path, monkeypatch):
     root = root.resolve(strict=True)
     env = {**os.environ, "CHIP_DESIGN_MEMORY_STRICT": "1",
            "CHIP_DESIGN_MEMORY_ROOT": str(root), "PYTHONUTF8": "1",
+           "CHIP_DESIGN_SOURCE_ROOT": str(replica.resolve(strict=True).parents[4]),
            "PYTHONDONTWRITEBYTECODE": "1",
            "XDG_DATA_HOME": str(tmp_path / "global"),
            "LOCALAPPDATA": str(tmp_path / "global")}
@@ -166,6 +167,7 @@ def test_strict_real_write_failure(tmp_path, scope):
 ])
 def test_readers_reject_outside_scope(tmp_path, scope, relative, args):
     _, env = scope
+    env["CHIP_DESIGN_SOURCE_ROOT"] = str(REPO_ROOT)
     outside = tmp_path / "outside"
     outside.mkdir()
     result = subprocess.run(
@@ -196,6 +198,7 @@ def test_qor_reader_requires_original_resolver(tmp_path, scope):
 @pytest.mark.parametrize("outside", [False, True])
 def test_mcp_memory_scope_is_enforced_at_tool_call(tmp_path, scope, outside):
     root, env = scope
+    env["CHIP_DESIGN_SOURCE_ROOT"] = str(REPO_ROOT)
     target = tmp_path / "outside" if outside else root
     target.mkdir(exist_ok=True)
     domain = target / "rtl-design"

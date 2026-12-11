@@ -14,8 +14,9 @@ copied in if absent (never overwriting accumulated data). Runtime artifacts
 (``experiences.jsonl`` / ``run_state.md``) are never seeded or overwritten.
 
 Strict mode (``CHIP_DESIGN_MEMORY_STRICT=1``) requires an existing absolute
-``CHIP_DESIGN_MEMORY_ROOT``, rejects conflicting explicit paths and linked state,
-and never seeds, migrates or falls back. It is a preflight, not an OS sandbox.
+``CHIP_DESIGN_MEMORY_ROOT`` and the matching absolute ``CHIP_DESIGN_SOURCE_ROOT``.
+It rejects conflicting explicit paths and linked state, and never seeds, migrates
+or falls back. It is a preflight, not an OS sandbox.
 
 Both ``distill.py`` and ``tools/qor_trends.py`` import this module so writers
 (orchestrators) and readers (analysis tools) resolve the same root.
@@ -23,6 +24,7 @@ Both ``distill.py`` and ``tools/qor_trends.py`` import this module so writers
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import stat
@@ -108,7 +110,17 @@ def _check_entry(path: Path, *, directory: bool = False) -> None:
         raise ValueError(f"Unexpected memory path: {path}")
 
 
+def _require_source_root() -> None:
+    raw = os.environ.get("CHIP_DESIGN_SOURCE_ROOT")
+    if not raw:
+        raise ValueError("Strict mode requires CHIP_DESIGN_SOURCE_ROOT")
+    root = Path(raw)
+    if not root.is_absolute() or ".." in root.parts or root != REPO_ROOT:
+        raise ValueError("CHIP_DESIGN_SOURCE_ROOT differs from the original resolver source")
+
+
 def _strict_root(explicit: str | None, env: str | None, *, create: bool) -> Path:
+    _require_source_root()
     if not env:
         raise ValueError("Strict mode requires CHIP_DESIGN_MEMORY_ROOT")
     root = Path(env)
@@ -170,18 +182,26 @@ def main(argv: list[str] | None = None) -> int:
                     help="Explicit memory root (highest precedence).")
     ap.add_argument("--no-seed", action="store_true",
                     help="Do not copy seed knowledge.md files into the resolved root.")
-    ap.add_argument("--init", action="store_true",
-                    help="Seed knowledge.md and migrate any repo-local runtime data, then report.")
+    action = ap.add_mutually_exclusive_group()
+    action.add_argument("--init", action="store_true",
+                        help="Seed knowledge.md and migrate any repo-local runtime data, then report.")
+    action.add_argument("--context", action="store_true",
+                        help="Print strict source, memory and Python context as JSON.")
     args = ap.parse_args(argv)
 
     try:
+        if args.context and not strict_mode():
+            raise ValueError("--context requires CHIP_DESIGN_MEMORY_STRICT=1")
         if args.init and strict_mode():
             raise ValueError("--init is not allowed in strict mode")
         root = resolve_memory_root(args.memory_root, create=True, seed=not args.no_seed)
     except (OSError, ValueError) as exc:
         ap.error(str(exc))
 
-    if args.init:
+    if args.context:
+        print(json.dumps({"source_root": str(REPO_ROOT), "memory_root": str(root),
+                          "python": sys.executable, "strict": True}))
+    elif args.init:
         seeded = seed_if_absent(SEED_ROOT, root)
         moved = migrate_repo_local(SEED_ROOT, root)
         print(f"memory root: {root}")
