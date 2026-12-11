@@ -1,22 +1,36 @@
 """Exercise the actual resolver CLI in disposable directories, never user memory."""
 
+import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-RESOLVER = (Path(__file__).resolve().parents[1]
-            / "plugins/infrastructure/skills/memory-keeper/memory_root.py")
+REPO_ROOT = Path(__file__).resolve().parents[1]
+RESOLVER = REPO_ROOT / "plugins/infrastructure/skills/memory-keeper/memory_root.py"
 
 
 @pytest.fixture
-def scope(tmp_path):
+def scope(tmp_path, monkeypatch):
+    # The same executable bytes in a disposable source layout: even a broken
+    # --init regression may not seed or migrate data from the actual checkout.
+    replica = tmp_path / "source" / RESOLVER.relative_to(REPO_ROOT)
+    replica.parent.mkdir(parents=True)
+    shutil.copyfile(RESOLVER, replica)
+    seed = tmp_path / "source" / "memory" / "rtl-design"
+    seed.mkdir(parents=True)
+    (seed / "knowledge.md").write_text("seed", encoding="utf-8")
+    (seed / "run_state.md").write_text("sentinel", encoding="utf-8")
+    monkeypatch.setattr(sys.modules[__name__], "RESOLVER", replica)
     root = tmp_path / "scope with spaces \u03a9"
     root.mkdir()
+    root = root.resolve(strict=True)
     env = {**os.environ, "CHIP_DESIGN_MEMORY_STRICT": "1",
            "CHIP_DESIGN_MEMORY_ROOT": str(root), "PYTHONUTF8": "1",
+           "PYTHONDONTWRITEBYTECODE": "1",
            "XDG_DATA_HOME": str(tmp_path / "global"),
            "LOCALAPPDATA": str(tmp_path / "global")}
     return root, env
@@ -41,7 +55,8 @@ def test_strict_root_is_inherited_from_any_cwd(tmp_path, scope):
 
 
 @pytest.mark.parametrize("case", ["missing-env", "relative-env", "relative-explicit",
-                                  "other-explicit", "missing-root", "file-root", "init"])
+                                  "other-explicit", "missing-root", "file-root", "init",
+                                  "invalid-mode", "source-overlap", "dotdot"])
 def test_strict_rejects_bad_configuration(tmp_path, scope, case):
     root, env = scope
     args = ()
@@ -59,6 +74,12 @@ def test_strict_rejects_bad_configuration(tmp_path, scope, case):
     elif case == "file-root":
         outside.write_text("sentinel", encoding="utf-8")
         env["CHIP_DESIGN_MEMORY_ROOT"] = str(outside)
+    elif case == "invalid-mode":
+        env["CHIP_DESIGN_MEMORY_STRICT"] = "typo"
+    elif case == "source-overlap":
+        env["CHIP_DESIGN_MEMORY_ROOT"] = str((tmp_path / "source" / "memory").resolve())
+    elif case == "dotdot":
+        env["CHIP_DESIGN_MEMORY_ROOT"] = str(root / ".." / root.name)
     else:
         args = ("--init",)
     result = run(tmp_path, env, *args)
@@ -70,6 +91,8 @@ def test_strict_rejects_bad_configuration(tmp_path, scope, case):
     else:
         assert not outside.exists()
     assert list(root.iterdir()) == []
+    assert (tmp_path / "source/memory/rtl-design/run_state.md").read_text(
+        encoding="utf-8") == "sentinel"
 
 
 @pytest.mark.parametrize("kind", ["symlink", "hardlink", "junction"])
@@ -103,7 +126,7 @@ def test_non_strict_explicit_is_absolute_without_creation(tmp_path, scope):
     env.pop("CHIP_DESIGN_MEMORY_STRICT")
     result = run(tmp_path, env, "--memory-root", "missing")
     assert result.returncode == 0, result.stderr
-    assert Path(result.stdout.strip()) == tmp_path / "missing"
+    assert Path(result.stdout.strip()) == (tmp_path / "missing").resolve()
     assert not (tmp_path / "missing").exists()
 
 
@@ -117,3 +140,85 @@ def test_non_strict_configured_root_never_falls_back(tmp_path, scope):
     assert result.returncode != 0, result.stdout
     assert not result.stdout.strip()
     assert target.read_text(encoding="utf-8") == "sentinel"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission control")
+def test_strict_real_write_failure(tmp_path, scope):
+    root, env = scope
+    root.chmod(0o500)
+    try:
+        if os.access(root, os.W_OK):
+            pytest.skip("test account can bypass directory mode")
+        result = run(tmp_path, env)
+        assert result.returncode != 0, result.stdout
+        assert not result.stdout.strip()
+        assert list(root.iterdir()) == []
+        assert not (tmp_path / "global").exists()
+    finally:
+        root.chmod(0o700)
+
+
+@pytest.mark.parametrize("relative, args", [
+    ("tools/qor_trends.py", ("--design", "demo_cpu")),
+    ("tools/experience_search.py", ("--domain", "rtl-design", "--query", "test")),
+    ("tools/experience_search.py", ("--domain", "rtl-design", "--reindex")),
+    ("plugins/infrastructure/skills/memory-keeper/distill.py", ("rtl-design",)),
+])
+def test_readers_reject_outside_scope(tmp_path, scope, relative, args):
+    _, env = scope
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    result = subprocess.run(
+        [sys.executable, str(REPO_ROOT / relative), *args,
+         "--memory-root", str(outside)], env=env, cwd=tmp_path,
+        capture_output=True, encoding="utf-8", timeout=10)
+    assert result.returncode != 0
+    assert "Explicit memory root differs from strict scope" in result.stderr
+    assert not result.stdout.strip()
+    assert not (tmp_path / "global").exists()
+    assert list(outside.iterdir()) == []
+
+
+def test_qor_reader_requires_original_resolver(tmp_path, scope):
+    root, env = scope
+    isolated = tmp_path / "partial/tools/qor_trends.py"
+    isolated.parent.mkdir(parents=True)
+    shutil.copyfile(REPO_ROOT / "tools/qor_trends.py", isolated)
+    result = subprocess.run(
+        [sys.executable, str(isolated), "--design", "demo_cpu",
+         "--memory-root", str(root)], env=env, cwd=tmp_path,
+        capture_output=True, encoding="utf-8", timeout=10)
+    assert result.returncode == 2
+    assert "Memory resolver not found" in result.stderr
+    assert not result.stdout.strip()
+
+
+@pytest.mark.parametrize("outside", [False, True])
+def test_mcp_memory_scope_is_enforced_at_tool_call(tmp_path, scope, outside):
+    root, env = scope
+    target = tmp_path / "outside" if outside else root
+    target.mkdir(exist_ok=True)
+    domain = target / "rtl-design"
+    domain.mkdir()
+    record = {"run_id": "rtl_synthetic", "timestamp": "2026-01-01T00:00:00Z",
+              "design_name": "demo", "issues_encountered": ["synthetic sentinel"],
+              "fixes_applied": ["synthetic repair"]}
+    (domain / "experiences.jsonl").write_text(json.dumps(record) + "\n", encoding="utf-8")
+    request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+               "params": {"name": "query_experiences",
+                          "arguments": {"domain": "rtl-design", "query": "synthetic",
+                                        "backend": "keyword"}}}
+    result = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "plugins/infrastructure/tools/mcp-memory.py"),
+         "--memory-root", str(target)], input=json.dumps(request) + "\n",
+        cwd=tmp_path, env=env, capture_output=True, encoding="utf-8", timeout=10)
+    assert result.returncode == 0, result.stderr
+    response = json.loads(result.stdout)["result"]
+    payload = json.loads(response["content"][0]["text"])
+    assert response["isError"] is outside
+    if outside:
+        assert "Explicit memory root differs from strict scope" in payload["error"]
+        assert "results" not in payload
+    else:
+        assert payload["results"][0]["run_id"] == "rtl_synthetic"
+    assert not (tmp_path / "global").exists()
