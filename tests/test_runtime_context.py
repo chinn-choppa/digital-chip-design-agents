@@ -88,3 +88,28 @@ def test_plain_strict_resolver_rejects_other_source(tmp_path, context):
     assert "CHIP_DESIGN_SOURCE_ROOT differs from the original resolver source" in result.stderr
     assert not result.stdout.strip()
     assert list(memory.iterdir()) == []
+
+
+def test_synthetic_verification_shard_resume_uses_resolved_root(tmp_path, context):
+    """Reference path expansion only; this does not execute a native role."""
+    _, memory, resolver, env = context
+    work = tmp_path / "project"
+    shadow = work / "memory" / "verification" / "run_state.md"
+    shadow.parent.mkdir(parents=True)
+    shadow.write_bytes(b"project sentinel")
+    result = run(resolver, work, env, "--require-strict", "--context",
+                 "--memory-root", str(memory))
+    assert result.returncode == 0, result.stderr
+    resolved = Path(json.loads(result.stdout)["memory_root"])
+    state = resolved / "verification" / "run_state.md"
+    state.parent.mkdir()
+    state.write_text("shard-1: pending", encoding="utf-8")
+    resumed = run(resolver, work, env, "--require-strict", "--context",
+                  "--memory-root", str(memory))
+    assert resumed.returncode == 0, resumed.stderr
+    checkpoint = Path(json.loads(resumed.stdout)["memory_root"]) / "verification" / "run_state.md"
+    assert checkpoint.read_text(encoding="utf-8") == "shard-1: pending"
+    checkpoint.write_text("shard-1: complete", encoding="utf-8")
+    assert state.read_text(encoding="utf-8") == "shard-1: complete"
+    assert shadow.read_bytes() == b"project sentinel"
+    assert not (tmp_path / "global").exists()

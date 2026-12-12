@@ -126,3 +126,19 @@ def test_explicit_strict_resolver_and_legacy_are_distinct(tmp_path, lab):
     assert result.returncode == 0, result.stderr
     assert Path(result.stdout.strip()) == (tmp_path / "legacy").resolve()
     assert not (tmp_path / "legacy").exists()
+
+
+@pytest.mark.parametrize("relative,args", [x for x in ENTRYPOINTS if "--init" not in x[1]])
+@pytest.mark.parametrize("target", ["absent-argument", "relative", "outside"])
+def test_strict_required_rejects_missing_or_conflicting_explicit_root(
+        tmp_path, lab, relative, args, target):
+    source, memory, outside, env = lab
+    explicit = (() if target == "absent-argument"
+                else ("--memory-root", memory.name if target == "relative" else str(outside)))
+    result = run(source, relative, (*args, "--require-strict", *explicit), env, tmp_path)
+    assert result.returncode != 0, result.stdout
+    assert "explicit memory root" in result.stderr.lower(), result.stderr
+    assert not result.stdout.strip()
+    assert list(memory.iterdir()) == []
+    assert list(outside.iterdir()) == []
+    assert not (tmp_path / "global").exists()

@@ -49,13 +49,19 @@ Prepare any required seed knowledge in the task's isolated directory before
 invocation; do not copy private global state. This is a filesystem preflight,
 not protection against concurrent writers or arbitrary agent/tool file access:
 the host must enforce isolation independently. In strict mode, invoke the
-original resolver with `--context` to obtain JSON containing `source_root`,
+original resolver with `--require-strict --context --memory-root PATH` to obtain JSON containing `source_root`,
 `memory_root`, `python`, and `strict: true`. Before a child starts, supply
 those values and the same absolute task workspace in the prompt and preserve
 the three `CHIP_DESIGN_*` environment variables in its tool processes. Each
-child must re-run the original resolver with `--context --memory-root PATH`
+child must re-run the original resolver with `--require-strict --context --memory-root PATH`
 and compare the whole context before reads, writes or tools. A missing strict
-flag is an error for `--context`, not a request to initialize central memory.
+flag is an error, not a request to initialize central memory. Every isolated
+call of the resolver, distill, experience search, QoR or memory MCP must use
+`--require-strict --memory-root PATH` (independent of environment inheritance),
+the trusted absolute Python with `-I -B -X utf8`, and the verified original
+script path. A SOURCE binding without strict mode is rejected. Complete loss
+of both intent and all bindings is indistinguishable from legacy operation;
+the host must preserve the independent argument and enforce isolation.
 Use absolute script paths under `source_root`; do not change to the checkout
 as a working directory. Legacy non-strict commands remain supported.
 Non-strict configured roots
@@ -283,6 +289,11 @@ python3 tools/experience_search.py --domain synthesis --reindex
 ```
 
 ### MCP memory server
+
+The bundled MCP template is legacy-only unless configured explicitly for a strict
+scope: absolute trusted interpreter with `-I -B -X utf8`, original server script,
+`--require-strict --memory-root PATH`, and all three `CHIP_DESIGN_*` bindings.
+The server verifies the strict scope before accepting protocol requests.
 
 `plugins/infrastructure/tools/mcp-memory.py` exposes the same search as an MCP
 stdio tool, `query_experiences`, following the protocol of the EDA tool adapters

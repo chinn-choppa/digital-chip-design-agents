@@ -174,7 +174,7 @@ def test_readers_reject_outside_scope(tmp_path, scope, relative, args):
     outside.mkdir()
     result = subprocess.run(
         [sys.executable, str(REPO_ROOT / relative), *args,
-         "--memory-root", str(outside)], env=env, cwd=tmp_path,
+         "--require-strict", "--memory-root", str(outside)], env=env, cwd=tmp_path,
         capture_output=True, encoding="utf-8", timeout=10)
     assert result.returncode != 0
     assert "Explicit memory root differs from strict scope" in result.stderr
@@ -199,7 +199,7 @@ def test_qor_reader_requires_original_resolver(tmp_path, scope):
 
 
 @pytest.mark.parametrize("outside", [False, True])
-def test_mcp_memory_scope_is_enforced_at_tool_call(tmp_path, scope, outside):
+def test_mcp_memory_scope_is_enforced_before_protocol_and_tool_call(tmp_path, scope, outside):
     root, env = scope
     env["CHIP_DESIGN_SOURCE_ROOT"] = str(REPO_ROOT)
     target = tmp_path / "outside" if outside else root
@@ -216,7 +216,7 @@ def test_mcp_memory_scope_is_enforced_at_tool_call(tmp_path, scope, outside):
                                         "backend": "keyword"}}}
     result = subprocess.run(
         [sys.executable, str(REPO_ROOT / "plugins/infrastructure/tools/mcp-memory.py"),
-         "--memory-root", str(target)], input=json.dumps(request) + "\n",
+         "--require-strict", "--memory-root", str(target)], input=json.dumps(request) + "\n",
         cwd=tmp_path, env=env, capture_output=True, encoding="utf-8", timeout=10)
     if outside:
         assert result.returncode != 0, result.stdout

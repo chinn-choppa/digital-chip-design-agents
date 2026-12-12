@@ -19,7 +19,9 @@ ip_procurement → ip_configuration → bus_fabric_setup → top_integration →
 
 <!-- BEGIN SHARED:runtime-path-handoff (synced from tools/agent_shared_sections.md - edit there, then run tools/sync_agent_sections.py) -->
 ## Runtime Path Handoff (strict tasks)
-For a task explicitly scoped to `CHIP_DESIGN_MEMORY_STRICT=1`, apply this
+For a task explicitly scoped to strict operation by the host, apply this even
+if the environment has been lost or altered. Use the independent
+`--require-strict` flag on every supported memory entrypoint. Apply this
 contract **before any stage, delegation, memory access or tool execution**,
 including on resume. It takes precedence over legacy default-path examples
 below. A read-only reference request does not activate a workflow.
@@ -31,7 +33,7 @@ below. A read-only reference request does not activate a workflow.
    `CHIP_DESIGN_MEMORY_STRICT=1` in the tool environment.
 2. Execute the following argument vector (substitute actual values; preserve
    spaces and Unicode, do not concatenate unquoted shell paths):
-   `["<PY>", "<SRC>/plugins/infrastructure/skills/memory-keeper/memory_root.py", "--context", "--memory-root", "<MEM>"]`.
+   `["<PY>", "-I", "-B", "-X", "utf8", "<SRC>/plugins/infrastructure/skills/memory-keeper/memory_root.py", "--require-strict", "--context", "--memory-root", "<MEM>"]`.
    Require exit 0 and parse the JSON; compare `source_root`, `memory_root`,
    `python` and `strict: true` to the supplied context. Missing configuration,
    mismatches, missing original files or a failed resolver mean STOP, not
@@ -47,11 +49,17 @@ below. A read-only reference request does not activate a workflow.
    agent (including both meta-pipeline dispatch directions), and propagate
    the same environment to each subprocess. Each child independently repeats
    the context check before acting; a prompt alone does not establish
-   environment inheritance. Pass the exact `--memory-root` to tools that
-   support it. If the harness cannot supply or preserve this binding, STOP.
+   environment inheritance. For memory_root.py, distill.py, experience_search.py,
+   qor_trends.py and mcp-memory.py, invoke the verified interpreter with
+   `-I -B -X utf8` and absolute script path, then pass both
+   `--require-strict --memory-root <MEM>` independently of the environment.
+   If the harness cannot supply or preserve this binding, STOP.
    Do not launch an extra lifecycle to obtain dependencies.
 5. Optional memory MCP is allowed only with separately verified source and
-   scoped memory binding; no external/global memory writes in strict tasks.
+   scoped memory binding. The bundled MCP template is legacy-only unless
+   configured with the exact absolute interpreter, source script, strict flag,
+   explicit memory root and the three environment bindings above. Do not
+   register an unbound server or allow external/global memory writes in strict tasks.
    The host must enforce isolation and ownership; this check is not a
    filesystem sandbox. A stage requiring unapproved installation, source
    mutation or global state is BLOCKED in this route.

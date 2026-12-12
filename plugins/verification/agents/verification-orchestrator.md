@@ -24,7 +24,9 @@ simulator_portability → coverage_analysis → regression_signoff
 
 <!-- BEGIN SHARED:runtime-path-handoff (synced from tools/agent_shared_sections.md - edit there, then run tools/sync_agent_sections.py) -->
 ## Runtime Path Handoff (strict tasks)
-For a task explicitly scoped to `CHIP_DESIGN_MEMORY_STRICT=1`, apply this
+For a task explicitly scoped to strict operation by the host, apply this even
+if the environment has been lost or altered. Use the independent
+`--require-strict` flag on every supported memory entrypoint. Apply this
 contract **before any stage, delegation, memory access or tool execution**,
 including on resume. It takes precedence over legacy default-path examples
 below. A read-only reference request does not activate a workflow.
@@ -36,7 +38,7 @@ below. A read-only reference request does not activate a workflow.
    `CHIP_DESIGN_MEMORY_STRICT=1` in the tool environment.
 2. Execute the following argument vector (substitute actual values; preserve
    spaces and Unicode, do not concatenate unquoted shell paths):
-   `["<PY>", "<SRC>/plugins/infrastructure/skills/memory-keeper/memory_root.py", "--context", "--memory-root", "<MEM>"]`.
+   `["<PY>", "-I", "-B", "-X", "utf8", "<SRC>/plugins/infrastructure/skills/memory-keeper/memory_root.py", "--require-strict", "--context", "--memory-root", "<MEM>"]`.
    Require exit 0 and parse the JSON; compare `source_root`, `memory_root`,
    `python` and `strict: true` to the supplied context. Missing configuration,
    mismatches, missing original files or a failed resolver mean STOP, not
@@ -52,11 +54,17 @@ below. A read-only reference request does not activate a workflow.
    agent (including both meta-pipeline dispatch directions), and propagate
    the same environment to each subprocess. Each child independently repeats
    the context check before acting; a prompt alone does not establish
-   environment inheritance. Pass the exact `--memory-root` to tools that
-   support it. If the harness cannot supply or preserve this binding, STOP.
+   environment inheritance. For memory_root.py, distill.py, experience_search.py,
+   qor_trends.py and mcp-memory.py, invoke the verified interpreter with
+   `-I -B -X utf8` and absolute script path, then pass both
+   `--require-strict --memory-root <MEM>` independently of the environment.
+   If the harness cannot supply or preserve this binding, STOP.
    Do not launch an extra lifecycle to obtain dependencies.
 5. Optional memory MCP is allowed only with separately verified source and
-   scoped memory binding; no external/global memory writes in strict tasks.
+   scoped memory binding. The bundled MCP template is legacy-only unless
+   configured with the exact absolute interpreter, source script, strict flag,
+   explicit memory root and the three environment bindings above. Do not
+   register an unbound server or allow external/global memory writes in strict tasks.
    The host must enforce isolation and ownership; this check is not a
    filesystem sandbox. A stage requiring unapproved installation, source
    mutation or global state is BLOCKED in this route.
@@ -141,8 +149,8 @@ Each stage must return:
 10. In every `fix_request`, set `suspected_rtl.basis` to `traced` only when you followed the mismatch back to that signal in the waveform; otherwise `hypothesis`. Classify DUT bug versus testbench bug before writing a `fix_request` — a testbench bug filed as a DUT bug spends a cross-domain iteration on RTL that was correct.
 11. Never make a failing test pass by weakening the check: do not loosen a scoreboard comparison, disable or waive an assertion, or constrain stimulus away from the failing case unless the stimulus was illegal per the spec. State which it was in the stage `reason`.
 12. Port mode: when the request is to run an existing, passing testbench on a simulator it does not yet run on, enter at `simulator_portability` (Stage Sequence, port-mode line) and follow that stage's rules: one SIM-gated shared make include, the reference simulator's `make -n` output byte-identical (`cmp -s`), one `SIM_BUILD` per simulator, a negative control per simulator before any PASS is trusted, verdicts from `wrap-cocotb-results.sh` and never from `make`'s exit code, staged smoke-then-full scope, and skip sets matched against the reference. A compile error the reference simulator accepted is classified (RTL defect / TB defect / tool dialect) before anything changes; an RTL defect goes to the fix_request path of Behaviour Rule 4, never to a testbench or flag workaround.
-13. Long regressions and the turn budget: a regression that will not finish inside a few check intervals is launched in the background in shards no larger than the recorded job bound (`regression_signoff` rule 2), each with its own `SIM_BUILD`, log and `results.xml`. After every shard launch and completion, update `memory/verification/run_state.md` (shard id, simulator, command, log, results path, counts) before doing anything else, so a resumed session continues from it: on start, read `run_state.md`, skip shards marked complete, and re-launch only pending or failed ones. Never poll a running job turn after turn: rely on the background job's completion notification, or spend one turn on one bounded wait (`timeout N bash -c 'while ...; do sleep 30; done'`) — foreground `sleep` may be blocked and each poll costs a turn. When fewer than 15 turns remain, stop launching shards, write `run_state.md`, the experience record (Behaviour Rule 5) and the hand-off per Long-Running Jobs item 4.
-14. Coverage review vs closure: when the user asks to review, audit or list coverage holes rather than close them, set `mode: report_only_coverage` in `run_state.md` and say `coverage_mode: report_only` in the stage `reason`. In that mode the two `coverage_analysis` loop-backs (functional < 100 % → `constrained_random`, line < 95 % → `directed_tests`) do not fire, no test, constraint or waiver is written unless the user then asks, and the stage output is the ranked hole list defined in the skill's `coverage_analysis` report-only mode. Coverage below target is a WARN (`coverage_gap`) that never sets sign-off.
+13. Long regressions and the turn budget: a regression that will not finish inside a few check intervals is launched in the background in shards no larger than the recorded job bound (`regression_signoff` rule 2), each with its own `SIM_BUILD`, log and `results.xml`. After every shard launch and completion, update `<MEM>/verification/run_state.md` (shard id, simulator, command, log, results path, counts) before doing anything else, so a resumed session continues from it: on start, read `<MEM>/verification/run_state.md`, skip shards marked complete, and re-launch only pending or failed ones. Never poll a running job turn after turn: rely on the background job's completion notification, or spend one turn on one bounded wait (`timeout N bash -c 'while ...; do sleep 30; done'`) — foreground `sleep` may be blocked and each poll costs a turn. When fewer than 15 turns remain, stop launching shards, write `<MEM>/verification/run_state.md`, the experience record (Behaviour Rule 5) and the hand-off per Long-Running Jobs item 4.
+14. Coverage review vs closure: when the user asks to review, audit or list coverage holes rather than close them, set `mode: report_only_coverage` in `<MEM>/verification/run_state.md` and say `coverage_mode: report_only` in the stage `reason`. In that mode the two `coverage_analysis` loop-backs (functional < 100 % → `constrained_random`, line < 95 % → `directed_tests`) do not fire, no test, constraint or waiver is written unless the user then asks, and the stage output is the ranked hole list defined in the skill's `coverage_analysis` report-only mode. Coverage below target is a WARN (`coverage_gap`) that never sets sign-off.
 
 <!-- BEGIN SHARED:failure-classification (synced from tools/agent_shared_sections.md - edit there, then run tools/sync_agent_sections.py) -->
 ## Failure Classification & Retry Strategy
