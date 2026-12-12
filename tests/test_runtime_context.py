@@ -71,7 +71,7 @@ def test_context_rejects_lost_or_wrong_binding(tmp_path, context, case):
         env.pop("CHIP_DESIGN_MEMORY_ROOT")
     result = run(resolver, tmp_path, env, "--context")
     assert result.returncode != 0, result.stdout
-    message = ("--context requires CHIP_DESIGN_MEMORY_STRICT=1" if case == "lost-strict"
+    message = ("Strict binding requires CHIP_DESIGN_MEMORY_STRICT=1" if case == "lost-strict"
                else "Strict mode requires CHIP_DESIGN_SOURCE_ROOT" if case == "missing-source"
                else "CHIP_DESIGN_SOURCE_ROOT differs from the original resolver source")
     assert message in result.stderr

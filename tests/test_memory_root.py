@@ -125,6 +125,7 @@ def test_strict_rejects_linked_state(tmp_path, scope, kind):
 def test_non_strict_explicit_is_absolute_without_creation(tmp_path, scope):
     _, env = scope
     env.pop("CHIP_DESIGN_MEMORY_STRICT")
+    env.pop("CHIP_DESIGN_SOURCE_ROOT")
     result = run(tmp_path, env, "--memory-root", "missing")
     assert result.returncode == 0, result.stderr
     assert Path(result.stdout.strip()) == (tmp_path / "missing").resolve()
@@ -134,6 +135,7 @@ def test_non_strict_explicit_is_absolute_without_creation(tmp_path, scope):
 def test_non_strict_configured_root_never_falls_back(tmp_path, scope):
     _, env = scope
     env.pop("CHIP_DESIGN_MEMORY_STRICT")
+    env.pop("CHIP_DESIGN_SOURCE_ROOT")
     target = tmp_path / "file"
     target.write_text("sentinel", encoding="utf-8")
     env["CHIP_DESIGN_MEMORY_ROOT"] = str(target)
@@ -186,6 +188,7 @@ def test_qor_reader_requires_original_resolver(tmp_path, scope):
     isolated = tmp_path / "partial/tools/qor_trends.py"
     isolated.parent.mkdir(parents=True)
     shutil.copyfile(REPO_ROOT / "tools/qor_trends.py", isolated)
+    env["CHIP_DESIGN_SOURCE_ROOT"] = str(isolated.parents[1].resolve())
     result = subprocess.run(
         [sys.executable, str(isolated), "--design", "demo_cpu",
          "--memory-root", str(root)], env=env, cwd=tmp_path,
@@ -215,13 +218,14 @@ def test_mcp_memory_scope_is_enforced_at_tool_call(tmp_path, scope, outside):
         [sys.executable, str(REPO_ROOT / "plugins/infrastructure/tools/mcp-memory.py"),
          "--memory-root", str(target)], input=json.dumps(request) + "\n",
         cwd=tmp_path, env=env, capture_output=True, encoding="utf-8", timeout=10)
-    assert result.returncode == 0, result.stderr
-    response = json.loads(result.stdout)["result"]
-    payload = json.loads(response["content"][0]["text"])
-    assert response["isError"] is outside
     if outside:
-        assert "Explicit memory root differs from strict scope" in payload["error"]
-        assert "results" not in payload
+        assert result.returncode != 0, result.stdout
+        assert "Explicit memory root differs from strict scope" in result.stderr
+        assert not result.stdout.strip()
     else:
+        assert result.returncode == 0, result.stderr
+        response = json.loads(result.stdout)["result"]
+        payload = json.loads(response["content"][0]["text"])
+        assert response["isError"] is False
         assert payload["results"][0]["run_id"] == "rtl_synthetic"
     assert not (tmp_path / "global").exists()

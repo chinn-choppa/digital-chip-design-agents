@@ -92,10 +92,12 @@ def migrate_repo_local(seed_root: Path, dest_root: Path) -> list[str]:
     return moved
 
 
-def strict_mode() -> bool:
+def strict_mode(*, required: bool = False) -> bool:
     value = os.environ.get("CHIP_DESIGN_MEMORY_STRICT", "0")
     if value not in ("0", "1"):
         raise ValueError("CHIP_DESIGN_MEMORY_STRICT must be 0 or 1")
+    if (required or "CHIP_DESIGN_SOURCE_ROOT" in os.environ) and value != "1":
+        raise ValueError("Strict binding requires CHIP_DESIGN_MEMORY_STRICT=1")
     return value == "1"
 
 
@@ -154,10 +156,12 @@ def _strict_root(explicit: str | None, env: str | None, *, create: bool) -> Path
 
 
 def resolve_memory_root(explicit: str | None = None, *, create: bool = True,
-                        seed: bool = True) -> Path:
+                        seed: bool = True, require_strict: bool = False) -> Path:
     """Resolve the active memory root following the documented order."""
     env = os.environ.get("CHIP_DESIGN_MEMORY_ROOT")
-    if strict_mode():
+    if strict_mode(required=require_strict):
+        if require_strict and explicit is None:
+            raise ValueError("Strict-required invocation needs an explicit memory root")
         return _strict_root(explicit, env, create=create)
     if explicit:
         # Preserve the non-creating explicit contract, but return an absolute path.
@@ -180,6 +184,8 @@ def main(argv: list[str] | None = None) -> int:
         description="Resolve (and optionally seed) the chip-design memory root.")
     ap.add_argument("--memory-root", default=None,
                     help="Explicit memory root (highest precedence).")
+    ap.add_argument("--require-strict", action="store_true",
+                    help="Require strict binding independently of the environment.")
     ap.add_argument("--no-seed", action="store_true",
                     help="Do not copy seed knowledge.md files into the resolved root.")
     action = ap.add_mutually_exclusive_group()
@@ -190,11 +196,13 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     try:
-        if args.context and not strict_mode():
+        strict = strict_mode(required=args.require_strict)
+        if args.context and not strict:
             raise ValueError("--context requires CHIP_DESIGN_MEMORY_STRICT=1")
-        if args.init and strict_mode():
+        if args.init and strict:
             raise ValueError("--init is not allowed in strict mode")
-        root = resolve_memory_root(args.memory_root, create=True, seed=not args.no_seed)
+        root = resolve_memory_root(args.memory_root, create=True, seed=not args.no_seed,
+                                   require_strict=args.require_strict)
     except (OSError, ValueError) as exc:
         ap.error(str(exc))
 

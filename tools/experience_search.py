@@ -55,6 +55,7 @@ import hashlib
 import importlib.util
 import json
 import math
+import os
 import re
 import sys
 from array import array
@@ -62,6 +63,21 @@ from collections import Counter
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+
+# Check the calling script's source before importing any repository dependency.
+# Do not rely on a resolver imported from an unverified cache to do this check.
+if (("__main__" == __name__ and "--require-strict" in sys.argv[1:])
+        or "CHIP_DESIGN_SOURCE_ROOT" in os.environ
+        or os.environ.get("CHIP_DESIGN_MEMORY_STRICT", "0") != "0"):
+    if os.environ.get("CHIP_DESIGN_MEMORY_STRICT") != "1":
+        raise SystemExit("Strict binding requires CHIP_DESIGN_MEMORY_STRICT=1")
+    if os.environ.get("CHIP_DESIGN_SOURCE_ROOT") is None:
+        raise SystemExit("Strict mode requires CHIP_DESIGN_SOURCE_ROOT")
+    if Path(os.environ["CHIP_DESIGN_SOURCE_ROOT"]) != REPO_ROOT:
+        raise SystemExit("CHIP_DESIGN_SOURCE_ROOT differs from the original tool source")
+    if not os.environ.get("CHIP_DESIGN_MEMORY_ROOT"):
+        raise SystemExit("Strict mode requires CHIP_DESIGN_MEMORY_ROOT")
+    sys.dont_write_bytecode = True
 
 
 def _load_module(name: str, relpath: str):
@@ -84,6 +100,7 @@ _qor = _load_module("qor_trends", "tools/qor_trends.py")
 VALID_DOMAINS = _distill.VALID_DOMAINS
 load_records = _distill.load_records
 resolve_memory_root = _memory_root.resolve_memory_root
+strict_mode = _memory_root.strict_mode
 filter_by_design = _qor.filter_by_design
 filter_by_pdk = _qor.filter_by_pdk
 filter_by_tool = _qor.filter_by_tool
@@ -392,6 +409,7 @@ def query_experiences(
     memory_root: Path | None = None,
     backend: str = "auto",
     cache: bool = True,
+    require_strict: bool = False,
 ) -> dict:
     """Rank experience records for ``domain`` by relevance to ``query_text``.
 
@@ -399,7 +417,8 @@ def query_experiences(
     """
     if domain not in VALID_DOMAINS:
         raise ValueError(f"Unknown memory domain: {domain!r}")
-    root = resolve_memory_root(str(memory_root) if memory_root is not None else None)
+    root = resolve_memory_root(str(memory_root) if memory_root is not None else None,
+                               require_strict=require_strict)
 
     jsonl = root / domain / "experiences.jsonl"
     records = load_records(jsonl)
@@ -439,7 +458,7 @@ def query_experiences(
 
 
 def reindex(domain: str, *, memory_root: Path | None = None,
-            cache: bool = True) -> dict:
+            cache: bool = True, require_strict: bool = False) -> dict:
     """Rebuild the embedding cache for ``domain``.
 
     Embeds any records whose hash is not cached and drops cache rows whose hash
@@ -448,7 +467,8 @@ def reindex(domain: str, *, memory_root: Path | None = None,
     """
     if domain not in VALID_DOMAINS:
         raise ValueError(f"Unknown memory domain: {domain!r}")
-    root = resolve_memory_root(str(memory_root) if memory_root is not None else None)
+    root = resolve_memory_root(str(memory_root) if memory_root is not None else None,
+                               require_strict=require_strict)
 
     jsonl = root / domain / "experiences.jsonl"
     records = load_records(jsonl)
@@ -523,7 +543,7 @@ def _print_table(result: dict) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Semantic / keyword search over experience records")
+        description="Semantic / keyword search over experience records", allow_abbrev=False)
     parser.add_argument("--domain", required=True, choices=VALID_DOMAINS,
                         help="Domain to search")
     parser.add_argument("--query", default=None,
@@ -538,6 +558,7 @@ def main(argv: list[str] | None = None) -> int:
                         default="auto", help="Backend selection")
     parser.add_argument("--memory-root", default=None,
                         help="Path to the memory/ directory")
+    parser.add_argument("--require-strict", action="store_true")
     parser.add_argument("--reindex", action="store_true",
                         help="Rebuild the embedding cache, then exit")
     parser.add_argument("--json", action="store_true",
@@ -546,12 +567,13 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         # Validate explicit paths through the shared resolver, including strict scope.
-        if args.memory_root is not None:
-            root = resolve_memory_root(args.memory_root)
+        if args.memory_root is not None or args.require_strict:
+            root = resolve_memory_root(args.memory_root, require_strict=args.require_strict)
             if not root.is_dir():
                 raise FileNotFoundError(f"memory root not found: {root}")
         if args.reindex:
-            summary = reindex(args.domain, memory_root=args.memory_root)
+            summary = reindex(args.domain, memory_root=args.memory_root,
+                              require_strict=args.require_strict)
             print(json.dumps(summary, indent=2))
             return 0
 
@@ -569,6 +591,7 @@ def main(argv: list[str] | None = None) -> int:
             filters=filters, limit=args.limit,
             min_records_threshold=args.min_records,
             memory_root=args.memory_root, backend=args.backend,
+            require_strict=args.require_strict,
         )
     except Exception as exc:  # noqa: BLE001 — surface as exit-2 per CLI contract
         print(f"error: {exc}", file=sys.stderr)
